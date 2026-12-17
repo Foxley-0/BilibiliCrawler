@@ -8,6 +8,7 @@ pub const COMMENT_API_URL: &str = "https://api.bilibili.com/x/v2/reply/main";
 pub const COMMENT_WBI_API_URL: &str = "https://api.bilibili.com/x/v2/reply/wbi/main";
 pub const REPLY_API_URL: &str = "https://api.bilibili.com/x/v2/reply/reply";
 pub const NAV_API_URL: &str = "https://api.bilibili.com/x/web-interface/nav";
+pub const FINGER_SPI_API_URL: &str = "https://api.bilibili.com/x/frontend/finger/spi";
 
 // Video info API
 pub const VIDEO_INFO_API_URL: &str = "https://api.bilibili.com/x/web-interface/view";
@@ -75,6 +76,7 @@ pub struct ApiEndpoints {
     pub comment_wbi_api_url: String,
     pub reply_api_url: String,
     pub nav_api_url: String,
+    pub finger_spi_api_url: String,
     pub video_info_api_url: String,
     pub dynamic_detail_api_url: String,
     pub article_info_api_url: String,
@@ -92,6 +94,7 @@ impl Default for ApiEndpoints {
             comment_wbi_api_url: COMMENT_WBI_API_URL.to_string(),
             reply_api_url: REPLY_API_URL.to_string(),
             nav_api_url: NAV_API_URL.to_string(),
+            finger_spi_api_url: FINGER_SPI_API_URL.to_string(),
             video_info_api_url: VIDEO_INFO_API_URL.to_string(),
             dynamic_detail_api_url: DYNAMIC_DETAIL_API_URL.to_string(),
             article_info_api_url: ARTICLE_INFO_API_URL.to_string(),
@@ -113,6 +116,7 @@ impl ApiEndpoints {
             comment_wbi_api_url: format!("{base}/x/v2/reply/wbi/main"),
             reply_api_url: format!("{base}/x/v2/reply/reply"),
             nav_api_url: format!("{base}/x/web-interface/nav"),
+            finger_spi_api_url: format!("{base}/x/frontend/finger/spi"),
             video_info_api_url: format!("{base}/x/web-interface/view"),
             dynamic_detail_api_url: format!("{base}/x/polymer/web-dynamic/v1/detail"),
             article_info_api_url: format!("{base}/x/article/viewinfo"),

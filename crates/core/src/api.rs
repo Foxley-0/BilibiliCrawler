@@ -220,6 +220,9 @@ struct BilibiliApiInner {
     client: Client,
     config: ClientConfig,
     cookie: RwLock<Option<String>>,
+    /// Cached anonymous device fingerprint cookie (`buvid3=...; buvid4=...`).
+    /// `None` = not fetched yet, `Some("")` = fetch attempted and failed.
+    buvid: RwLock<Option<String>>,
     wbi_cache: Mutex<Option<WbiCacheEntry>>,
     rate_limiter: AdaptiveRateLimiter,
 }
@@ -270,6 +273,7 @@ impl BilibiliApi {
                 client,
                 config,
                 cookie: RwLock::new(None),
+                buvid: RwLock::new(None),
                 wbi_cache: Mutex::new(None),
                 rate_limiter,
             }),
@@ -314,12 +318,88 @@ impl BilibiliApi {
 
     fn build_get(&self, url: &str) -> reqwest::RequestBuilder {
         let mut builder = self.inner.client.get(url);
-        if let Some(cookie) = self.get_cookie() {
+        let buvid = self
+            .inner
+            .buvid
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .filter(|b| !b.is_empty());
+        let cookie = self.get_cookie();
+        let combined = match (cookie, buvid) {
+            (Some(c), Some(b)) => Some(format!("{c}; {b}")),
+            (Some(c), None) => Some(c),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if let Some(cookie) = combined {
             if let Ok(header_val) = HeaderValue::from_str(&cookie) {
                 builder = builder.header(COOKIE, header_val);
             }
         }
         builder
+    }
+
+    /// Fetch and cache an anonymous `buvid3`/`buvid4` cookie from Bilibili's
+    /// fingerprint endpoint. Bilibili rejects requests without it (code -412).
+    async fn ensure_buvid_cookie(&self) -> Option<String> {
+        if let Ok(guard) = self.inner.buvid.read() {
+            if let Some(cached) = guard.as_ref() {
+                return if cached.is_empty() {
+                    None
+                } else {
+                    Some(cached.clone())
+                };
+            }
+        }
+        let url = self.inner.config.endpoints.finger_spi_api_url.clone();
+        let mut value = String::new();
+        if let Ok(response) = self.inner.client.get(&url).send().await {
+            if response.status().is_success() {
+                if let Ok(data) = response.json::<Value>().await {
+                    let b3 = data
+                        .pointer("/data/b_3")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let b4 = data
+                        .pointer("/data/b_4")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if !b3.is_empty() {
+                        value = if b4.is_empty() {
+                            format!("buvid3={b3}")
+                        } else {
+                            format!("buvid3={b3}; buvid4={b4}")
+                        };
+                    }
+                }
+            }
+        }
+        if value.is_empty() {
+            log::warn!("获取 buvid 指纹失败，将不带 buvid Cookie 继续请求");
+        }
+        if let Ok(mut guard) = self.inner.buvid.write() {
+            *guard = Some(value.clone());
+        }
+        if value.is_empty() {
+            None
+        } else {
+            Some(value)
+        }
+    }
+
+    /// Sign with WBI when the mixin key is available, otherwise fall back to a plain request.
+    async fn request_wbi_or_plain(
+        &self,
+        url: &str,
+        params: &[(String, String)],
+    ) -> Option<Value> {
+        self.ensure_buvid_cookie().await;
+        if let Some(mixin_key) = self.get_wbi_mixin_key().await {
+            let signed = sign_wbi_params(params, &mixin_key);
+            return self.request_json(url, &signed).await;
+        }
+        self.request_json(url, params).await
     }
 
     /// Perform a rate-limited, iterative-retry Bilibili JSON GET request.
@@ -582,24 +662,55 @@ impl BilibiliApi {
 
     /// Fetch one page of a user's space dynamics.
     pub async fn get_user_dynamics(&self, host_mid: i64, offset: &str) -> Option<Value> {
-        let mut params = vec![
+        // Bilibili's web dynamic feed requires WBI signing plus the web client
+        // fingerprint parameters; unsigned requests are rejected with -352/-412.
+        let params = vec![
             ("host_mid".to_string(), host_mid.to_string()),
             ("timezone_offset".to_string(), "-480".to_string()),
+            ("offset".to_string(), offset.to_string()),
+            ("platform".to_string(), "web".to_string()),
+            ("features".to_string(), "itemOpusStyle".to_string()),
+            ("web_location".to_string(), "333.1387".to_string()),
+            ("dm_img_list".to_string(), "[]".to_string()),
+            (
+                "dm_img_str".to_string(),
+                "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ".to_string(),
+            ),
+            (
+                "dm_cover_img_str".to_string(),
+                "QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwICgweDAwMDAzRTlCKSBEaXJlY3QzRDExIHZzXzVfMCBwc181XzApLCBvciBzaW1pbGFy".to_string(),
+            ),
+            (
+                "dm_img_inter".to_string(),
+                "{\"ds\":[],\"wh\":[0,0,0],\"of\":[0,0,0]}".to_string(),
+            ),
         ];
-        if !offset.is_empty() {
-            params.push(("offset".to_string(), offset.to_string()));
-        }
-        self.request_json(&self.inner.config.endpoints.space_dynamics_api_url, &params)
+        self.request_wbi_or_plain(&self.inner.config.endpoints.space_dynamics_api_url, &params)
             .await
     }
 
     /// Fetch one page of the authenticated following feed.
     pub async fn get_following_feed(&self, offset: &str) -> Option<Value> {
-        let mut params = vec![("timezone_offset".to_string(), "-480".to_string())];
-        if !offset.is_empty() {
-            params.push(("offset".to_string(), offset.to_string()));
-        }
-        self.request_json(&self.inner.config.endpoints.following_feed_api_url, &params)
+        let params = vec![
+            ("timezone_offset".to_string(), "-480".to_string()),
+            ("offset".to_string(), offset.to_string()),
+            ("platform".to_string(), "web".to_string()),
+            ("web_location".to_string(), "333.1387".to_string()),
+            ("dm_img_list".to_string(), "[]".to_string()),
+            (
+                "dm_img_str".to_string(),
+                "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ".to_string(),
+            ),
+            (
+                "dm_cover_img_str".to_string(),
+                "QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwICgweDAwMDAzRTlCKSBEaXJlY3QzRDExIHZzXzVfMCBwc181XzApLCBvciBzaW1pbGFy".to_string(),
+            ),
+            (
+                "dm_img_inter".to_string(),
+                "{\"ds\":[],\"wh\":[0,0,0],\"of\":[0,0,0]}".to_string(),
+            ),
+        ];
+        self.request_wbi_or_plain(&self.inner.config.endpoints.following_feed_api_url, &params)
             .await
     }
 
