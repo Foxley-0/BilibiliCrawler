@@ -1,0 +1,49 @@
+name: Build patched Windows installer
+
+on:
+  push:
+    branches: [fix/uid-16digit]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Enable pnpm
+        working-directory: desktop
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.28.0 --activate
+
+      - name: Frontend tests and build
+        working-directory: desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test:unit
+          pnpm build
+
+      - name: Tauri build (exe + NSIS installer)
+        working-directory: desktop
+        run: pnpm tauri build
+
+      - name: Collect artifacts
+        shell: cmd
+        run: |
+          if not exist dist-artifacts mkdir dist-artifacts
+          copy /Y desktop\src-tauri\target\release\bundle\nsis\*.exe dist-artifacts\
+          if exist desktop\src-tauri\target\release\bilibilicrawler_desktop.exe copy /Y desktop\src-tauri\target\release\bilibilicrawler_desktop.exe dist-artifacts\
+          dir dist-artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BilibiliCrawler-patched-windows-x64
+          path: dist-artifacts/*
+          if-no-files-found: error

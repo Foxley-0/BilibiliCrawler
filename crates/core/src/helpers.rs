@@ -106,7 +106,10 @@ pub fn extract_cvid(url_or_id: &str) -> Option<i64> {
         .and_then(|m| m.as_str().parse::<i64>().ok())
 }
 
-/// Extract a user UID from a space URL or pure numeric string (`< 10^12`).
+/// Extract a user UID from a space URL or pure numeric string.
+///
+/// Bilibili UIDs have grown past 10^12 (now 16 digits, e.g. 3691009267469109),
+/// so only the `i64` range (and positivity) is enforced here.
 pub fn extract_uid(url_or_id: &str) -> Option<i64> {
     let trimmed = url_or_id.trim();
     if trimmed.is_empty() {
@@ -116,12 +119,13 @@ pub fn extract_uid(url_or_id: &str) -> Option<i64> {
         .captures(trimmed)
         .and_then(|caps| caps.get(1))
         .and_then(|m| m.as_str().parse::<i64>().ok())
+        .filter(|&uid| uid > 0)
     {
         return Some(uid);
     }
     if trimmed.chars().all(|c| c.is_ascii_digit()) {
         if let Ok(uid) = trimmed.parse::<i64>() {
-            if uid < 1_000_000_000_000 {
+            if uid > 0 {
                 return Some(uid);
             }
         }

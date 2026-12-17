@@ -356,7 +356,12 @@ fn test_url_and_id_parsing_all_formats_and_priority() {
         Some(672328094)
     );
     assert_eq!(extract_uid("123456"), Some(123456));
-    assert_eq!(extract_uid("1000000000000"), None);
+    // Bilibili UIDs are now 16 digits and may exceed 10^12 / Number.MAX_SAFE_INTEGER.
+    assert_eq!(extract_uid("1000000000000"), Some(1000000000000));
+    assert_eq!(extract_uid("3691009267469109"), Some(3691009267469109));
+    assert_eq!(extract_uid("9007199254740993"), Some(9007199254740993));
+    assert_eq!(extract_uid("0"), None);
+    assert_eq!(extract_uid("99999999999999999999"), None);
 
     // Unified parse_input priority
     let art = parse_input("https://www.bilibili.com/read/cv777").unwrap();
